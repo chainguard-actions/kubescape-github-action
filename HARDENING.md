@@ -4,70 +4,32 @@
 
 > This file was generated automatically by the hardening agent.
 
-**Policy SHA:** `d636be7e43ef829af6e853da6b3c7566db9f72fe`
+**Policy SHA:** `374911c4be584df24e6da57af2d990570ef0f859`
 
 **Test Policy SHA:** `843adf9e4b8f85d0c08b27b9d0b09dd094b54702`
 
 **Harden Agent Version:** `2`
 
-Action **kubescape--github-action/v3.0.5** was hardened automatically. 2 finding(s) were identified and resolved across 1 iteration(s).
+Action **kubescape--github-action/v3.0.5** was hardened automatically. 1 finding(s) were identified and resolved across 1 iteration(s).
 
 ## Findings Fixed
 
-### unpinned-uses (severity: high)
-
-Multiple workflow files reference actions using mutable tags or branch names instead of full 40-character commit SHAs, making them vulnerable to supply-chain attacks.
-
-example-fix-commit.yaml: actions/checkout@v3, tj-actions/changed-files@v35, kubescape/github-action@main, peter-evans/create-pull-request@v4
-example-fix-pr-review.yaml: actions/checkout@v3, tj-actions/changed-files@v35, kubescape/github-action@main, HollowMan6/sarif4reviewdog@v1.0.0
-example-scan-image.yaml: actions/checkout@v3, kubescape/github-action@main, github/codeql-action/upload-sarif@v2
-example-scan.yaml: actions/checkout@v3, kubescape/github-action@main, github/codeql-action/upload-sarif@v2
-release.yaml: actions/checkout@v3, peter-evans/create-pull-request@v4
-
-Locations:
-
-- `.github/workflows/example-fix-commit.yaml:14`
-- `.github/workflows/example-fix-commit.yaml:19`
-- `.github/workflows/example-fix-commit.yaml:20`
-- `.github/workflows/example-fix-commit.yaml:27`
-- `.github/workflows/example-fix-pr-review.yaml:12`
-- `.github/workflows/example-fix-pr-review.yaml:19`
-- `.github/workflows/example-fix-pr-review.yaml:20`
-- `.github/workflows/example-fix-pr-review.yaml:29`
-- `.github/workflows/example-scan-image.yaml:11`
-- `.github/workflows/example-scan-image.yaml:12`
-- `.github/workflows/example-scan-image.yaml:28`
-- `.github/workflows/example-scan.yaml:11`
-- `.github/workflows/example-scan.yaml:12`
-- `.github/workflows/example-scan.yaml:22`
-- `.github/workflows/release.yaml:19`
-- `.github/workflows/release.yaml:28`
-
 ### script-injection (severity: high)
 
-Sub-rule (a): In release.yaml, the run: block directly interpolates the GitHub Actions expression `${{ github.repository }}` inside a shell command string. This allows the value to be interpreted by the shell before quoting can occur. Offending line: `git clone https://github.com/${{ github.repository }} github-action; cd github-action`
+The Docker action's entrypoint script runs a command string built from unsanitized action inputs through eval. Line 166 is `eval "${scan_command}"`. The scan_command string is put together from INPUT_FRAMEWORKS, INPUT_CONTROLS, INPUT_FILES, INPUT_IMAGE, INPUT_ACCOUNT, INPUT_ACCESSKEY, INPUT_SERVER, INPUT_FAILEDTHRESHOLD, INPUT_COMPLIANCETHRESHOLD, INPUT_SEVERITYTHRESHOLD, INPUT_FORMAT, INPUT_OUTPUTFILE, INPUT_EXCEPTIONS, INPUT_CONTROLSCONFIG, INPUT_REGISTRYUSERNAME and INPUT_REGISTRYPASSWORD. The shell parses these values again when eval runs, so any metacharacters in them (;, |, &, $(...), backticks) are executed as commands. Line 170, `eval "${fix_command}"`, has the same problem: fix_command contains INPUT_OUTPUTFILE. Fix: build the arguments with set -- and quote each one, then call kubescape directly without eval.
 
 Locations:
 
-- `.github/workflows/release.yaml:25`
+- `entrypoint.sh:166`
+- `entrypoint.sh:170`
 
 ## Iteration Notes
 
 ### Iteration 1
 
-**Fixes applied:** unpinned-uses, script-injection
+**Fixes applied:** script-injection
 
 **Notes:**
 
-Fixed all 5 workflow files:
-
-1. example-fix-commit.yaml: Pinned actions/checkout@v3, tj-actions/changed-files@v35, kubescape/github-action@main, peter-evans/create-pull-request@v4 to full commit SHAs.
-
-2. example-fix-pr-review.yaml: Pinned actions/checkout@v3, tj-actions/changed-files@v35, kubescape/github-action@main, HollowMan6/sarif4reviewdog@v1.0.0 to full commit SHAs.
-
-3. example-scan-image.yaml: Pinned actions/checkout@v3, kubescape/github-action@main, github/codeql-action/upload-sarif@v2 to full commit SHAs.
-
-4. example-scan.yaml: Pinned actions/checkout@v3, kubescape/github-action@main, github/codeql-action/upload-sarif@v2 to full commit SHAs.
-
-5. release.yaml: Pinned actions/checkout@v3 and peter-evans/create-pull-request@v4 to full commit SHAs. Fixed script-injection by moving ${{ github.repository }} into the step's env block as GH_REPOSITORY and referencing it as "$GH_REPOSITORY" in the shell command.
+Rewrote entrypoint.sh (busybox /bin/sh, POSIX only) to build the kubescape arguments with `set --` and call `kubescape "$@"` directly. Both evals are gone, and `kubescape fix --no-confirm "${output_file}.json"` now runs without eval too. Each single-value input (account, access key, server, thresholds, format, output, exceptions, controls-config, image, and registry --username=/--password=) is passed as one quoted argument. The controls value is still trimmed with xargs as upstream did and passed as one argument. The frameworks and files inputs are still split on whitespace through unquoted expansion, as upstream's split worked, but nothing in them is evaluated. All other upstream behavior is kept: image scans always apply the severity threshold, file-fix runs drop it, the JSON format is added when fixing files, and the validations are unchanged. The printed command still shows the arguments, as upstream did. The Scan subcommand line now hides the registry credentials.
 
